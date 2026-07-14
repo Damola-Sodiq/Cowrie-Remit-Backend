@@ -5,7 +5,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
-import { Networks, Horizon } from "@stellar/stellar-sdk";
+import { Horizon } from "@stellar/stellar-sdk";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -130,7 +130,19 @@ async function buildApp() {
     origin: process.env.ALLOWED_ORIGINS?.split(",") ?? ["http://localhost:3000"],
     methods: ["GET", "POST", "PATCH"],
   });
-  await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+  await app.register(rateLimit, {
+    max: 100,
+    timeWindow: "1 minute",
+    nameSpace: "global",
+    keyGenerator: (req) => req.ip,
+    errorResponseBuilder: (request, context) => ({
+      statusCode: 429,
+      error: "Too Many Requests",
+      code: "RATE_LIMIT_EXCEEDED",
+      message: `Rate limit exceeded for ${request.url}. Please try again later.`,
+      retryAfter: context.after,
+    }),
+  });
 
   // OpenAPI docs
   await app.register(swagger, {
@@ -217,6 +229,28 @@ async function buildApp() {
     async (_req, reply) => {
       const transfers = Array.from(transferStore.values());
       return reply.send({ total: transfers.length, transfers });
+    }
+  );
+
+  app.get(
+    "/api/transactions",
+    {
+      schema: {
+        description: "List recent transaction activity with stricter rate limiting.",
+        tags: ["Transactions"],
+      },
+      config: {
+        rateLimit: {
+          max: 20,
+          timeWindow: "1 minute",
+          nameSpace: "transactions",
+          keyGenerator: (req) => req.ip,
+        },
+      },
+    },
+    async (_req, reply) => {
+      const transfers = Array.from(transferStore.values());
+      return reply.send({ total: transfers.length, transactions: transfers });
     }
   );
 
@@ -307,4 +341,8 @@ async function main() {
   }
 }
 
-main();
+if (require.main === module) {
+  void main();
+}
+
+export { buildApp, main };
